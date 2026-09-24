@@ -535,7 +535,20 @@ def get_args_parser():
      # * Baise params
     parser.add_argument('--output_dir', default='',
                         help='path where to save, empty for no saving')
-    parser.add_argument('--seed', default=42, type=int)
+    parser.add_argument('--seed', default=42, type=int,
+                        help='Master seed used by normal training and stochastic model operations.')
+    parser.add_argument(
+        '--init_seed_override',
+        default=None,
+        type=int,
+        help='Analysis-only override for model parameter initialization. Defaults to --seed.',
+    )
+    parser.add_argument(
+        '--data_seed_override',
+        default=None,
+        type=int,
+        help='Analysis-only override for sampling, data-loader workers, and train-time frame selection. Defaults to --seed.',
+    )
     parser.add_argument('--eval', action='store_true', help='Perform evaluation only')
     parser.add_argument(
         '--original_metric_implementation',

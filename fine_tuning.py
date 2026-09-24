@@ -108,6 +108,41 @@ def get_optimizer_steps_per_epoch(data_loader, gradient_accumulation_steps):
     return math.ceil(len(data_loader) / gradient_accumulation_steps)
 
 
+def resolve_experiment_seeds(args):
+    args.init_seed = args.seed if args.init_seed_override is None else args.init_seed_override
+    args.data_seed = args.seed if args.data_seed_override is None else args.data_seed_override
+
+
+def make_data_generator(data_seed, rank=0):
+    generator = torch.Generator()
+    generator.manual_seed(data_seed + rank)
+    return generator
+
+
+def set_runtime_seeds(training_seed, data_seed, rank=0):
+    # Torch/CUDA randomness covers stochastic model operations such as dropout.
+    # Python/NumPy randomness is used by the dataset for frame/RGB selection.
+    utils.set_seed(training_seed)
+    random.seed(data_seed + rank)
+    np.random.seed(data_seed + rank)
+
+
+def set_train_data_epoch(args, train_sampler, train_dataloader, epoch):
+    epoch_seed = args.data_seed + epoch
+    if hasattr(train_sampler, "set_epoch"):
+        train_sampler.set_epoch(epoch)
+    elif getattr(train_sampler, "generator", None) is not None:
+        train_sampler.generator.manual_seed(epoch_seed)
+
+    if train_dataloader.generator is not None:
+        train_dataloader.generator.manual_seed(epoch_seed + utils.get_rank())
+
+    # Used directly by dataset loading when num_workers=0. Worker processes
+    # receive deterministic seeds from the DataLoader generator otherwise.
+    random.seed(epoch_seed + utils.get_rank())
+    np.random.seed(epoch_seed + utils.get_rank())
+
+
 def make_train_wandb_stats(train_stats):
     log_stats = {}
     for key, value in train_stats.items():
@@ -183,13 +218,23 @@ def make_train_sampler(args, train_data):
                 weights,
                 num_replicas=utils.get_world_size(),
                 rank=utils.get_rank(),
-                seed=args.seed,
+                seed=args.data_seed,
             )
-        return torch.utils.data.distributed.DistributedSampler(train_data, shuffle=True)
+        return torch.utils.data.distributed.DistributedSampler(
+            train_data,
+            shuffle=True,
+            seed=args.data_seed,
+        )
 
+    sampler_generator = make_data_generator(args.data_seed)
     if weights is not None:
-        return WeightedRandomSampler(weights, num_samples=len(weights), replacement=True)
-    return torch.utils.data.RandomSampler(train_data)
+        return WeightedRandomSampler(
+            weights,
+            num_samples=len(weights),
+            replacement=True,
+            generator=sampler_generator,
+        )
+    return torch.utils.data.RandomSampler(train_data, generator=sampler_generator)
 
 
 def make_eval_dataloader(args, dataset, eval_num_workers):
@@ -210,13 +255,20 @@ def make_eval_dataloader(args, dataset, eval_num_workers):
         collate_fn=dataset.collate_fn,
         sampler=sampler,
         pin_memory=args.pin_mem,
+        generator=make_data_generator(args.data_seed, utils.get_rank()),
     )
 
 
 def main(args):
     utils.init_distributed_mode_ds(args)
 
+    resolve_experiment_seeds(args)
     utils.set_seed(args.seed)
+    if utils.is_main_process():
+        print(
+            f"Seed setup: master={args.seed}, initialization={args.init_seed}, "
+            f"data={args.data_seed}"
+        )
 
     if args.finetune and args.resume:
         raise ValueError("Use only one of --finetune (weights-only) or --resume (full state).")
@@ -247,7 +299,8 @@ def main(args):
                                       collate_fn=train_data.collate_fn,
                                       sampler=train_sampler,
                                       pin_memory=args.pin_mem,
-                                      drop_last=True)
+                                      drop_last=True,
+                                      generator=make_data_generator(args.data_seed, utils.get_rank()))
 
     # metric_logger = utils.MetricLogger(delimiter="  ")
     # metric_logger.add_meter('lr', utils.SmoothedValue(window_size=1, fmt='{value:.6f}'))
@@ -294,6 +347,7 @@ def main(args):
         raise ValueError("Training requires a dev split for checkpoint selection; data config 'dev' is null/missing.")
 
     print(f"Creating model:")
+    utils.set_seed(args.init_seed)
     model = Uni_Sign(
         args=args
     )
@@ -302,6 +356,10 @@ def main(args):
     for name, param in model.named_parameters():
         if param.requires_grad:
             param.data = param.data.to(torch.float32)
+
+    # Keep stochastic training operations fixed at the master seed while the
+    # optional data override controls dataset-side Python/NumPy randomness.
+    set_runtime_seeds(args.seed, args.data_seed, utils.get_rank())
 
     finetune_from_ds_dir = False
     if args.finetune != '':
@@ -474,8 +532,7 @@ def main(args):
     for epoch in range(start_epoch, args.epochs):
         epoch_start_time = time.time()
 
-        if args.distributed:
-            train_sampler.set_epoch(epoch)
+        set_train_data_epoch(args, train_sampler, train_dataloader, epoch)
 
         train_stats = train_one_epoch(args, model, train_dataloader, optimizer, epoch)
 

@@ -65,6 +65,8 @@ For multiple GPUs, list them in the launcher, for example `--include localhost:0
 
 The mT5 model and tokenizer are loaded from `./pretrained_weight/mt5-base` by default. Use `--mt5_path PATH_OR_MODEL_ID` to select another local directory or Hugging Face model identifier.
 
+Normal runs need only `--seed`. For controlled variance analysis, `--init_seed_override` can vary parameter initialization while data randomness stays fixed, and `--data_seed_override` can vary sampling, data-loader workers, and training-frame selection while initialization stays fixed. Unspecified overrides inherit `--seed`. The initialization override is meaningful only when the model is not subsequently replaced by `--finetune` or `--resume` weights.
+
 Evaluation-only run:
 
 ```bash
