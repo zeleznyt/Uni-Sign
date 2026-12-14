@@ -817,7 +817,10 @@ def evaluate(args, data_loader, model, model_without_ddp, phase, eval_header='Ev
     result_metrics = {k: meter.global_avg for k, meter in metric_logger.meters.items()}
 
     if utils.is_main_process() and args.eval:
-        qualitative_limit = min(100, len(tgt_pres), len(tgt_refs), len(sample_names))
+        qualitative_limit = min(len(tgt_pres), len(tgt_refs), len(sample_names))
+        export_limit = getattr(args, 'prediction_export_limit', 100)
+        if export_limit >= 0:
+            qualitative_limit = min(export_limit, qualitative_limit)
         qualitative_results = [
             {
                 "name": sample_names[i],

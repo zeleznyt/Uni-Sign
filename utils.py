@@ -488,6 +488,13 @@ def set_seed(seed):
     cudnn.deterministic = True # Since the input dim is dynamic.
     cudnn.benchmark = False # Since the input dim is dynamic.
 
+def prediction_export_limit(value):
+    limit = int(value)
+    if limit < -1:
+        raise argparse.ArgumentTypeError('Prediction export limit must be -1 or non-negative.')
+    return limit
+
+
 def get_args_parser():
     parser = argparse.ArgumentParser('Uni-Sign scripts', add_help=False)
     parser.add_argument('--batch-size', default=16, type=int)
@@ -636,6 +643,13 @@ def get_args_parser():
 
     # select label smooth
     parser.add_argument("--label_smoothing", default=0.2, type=float)
+
+    parser.add_argument(
+        '--prediction_export_limit',
+        default=100,
+        type=prediction_export_limit,
+        help='Maximum predictions saved per split in eval mode (default: 100; -1: all; 0: none).',
+    )
 
     # Logging
     parser.add_argument('--wandb', action='store_true',)

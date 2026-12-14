@@ -78,7 +78,7 @@ deepspeed --include localhost:0 fine_tuning.py \
   --output_dir out/ytasl_eval
 ```
 
-Evaluation processes every non-null `dev` and `test` split in the selected config. Metrics and up to 100 prediction/reference examples are saved as `<split>_results.json` in `--output_dir`.
+Evaluation processes every non-null `dev` and `test` split in the selected config. Metrics and up to 100 prediction/reference examples are saved as `<split>_results.json` in `--output_dir` by default. Set `--prediction_export_limit N` to change this per-split limit, `--prediction_export_limit -1` to export all samples for selected dataset runs, or `--prediction_export_limit 0` to save metrics with an empty predictions list. This option only controls JSON export; metrics always use all evaluated samples.
 
 ## Upstream Uni-Sign Resources
 
